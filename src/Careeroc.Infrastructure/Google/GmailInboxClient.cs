@@ -198,15 +198,39 @@ public sealed class GmailInboxClient : IGmailInboxClient
         var matchedMessageIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var recentSentMessageIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var query in RecruitingMailboxQueries)
+        foreach (var queryBatch in RecruitingMailboxQueries.Chunk(4))
         {
-            await CollectMessageIdsForQueryAsync(
-                accessToken,
-                BuildRecruitingSearchQuery(query, receivedAfterUtc),
-                knownMessageIds,
-                matchedMessageIds,
-                _options.SearchMessageLimit,
-                cancellationToken);
+            var batchMatches = await Task.WhenAll(
+                queryBatch.Select(
+                    async query =>
+                    {
+                        var matches = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        await CollectMessageIdsForQueryAsync(
+                            accessToken,
+                            BuildRecruitingSearchQuery(query, receivedAfterUtc),
+                            knownMessageIds,
+                            matches,
+                            _options.SearchMessageLimit,
+                            cancellationToken);
+                        return matches;
+                    }));
+
+            foreach (var matches in batchMatches)
+            {
+                foreach (var messageId in matches)
+                {
+                    matchedMessageIds.Add(messageId);
+                    if (matchedMessageIds.Count >= _options.SearchMessageLimit)
+                    {
+                        break;
+                    }
+                }
+
+                if (matchedMessageIds.Count >= _options.SearchMessageLimit)
+                {
+                    break;
+                }
+            }
 
             if (matchedMessageIds.Count >= _options.SearchMessageLimit)
             {
